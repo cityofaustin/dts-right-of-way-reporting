@@ -98,6 +98,14 @@ def retrieve_road_segment_data(segments, soda):
     segment_data = pd.DataFrame(data)
     segment_data["segment_id"] = segment_data["segment_id"].astype(int)
     segment_data["inspector_zone"] = segment_data["inspector_zone"].astype(float)
+    segment_data["asmp_street_level"] = segment_data["asmp_street_level"].astype("Int64")
+
+    # Some ASMP street levels are +100 from the usual value to show they are proposed ASMP street levels and
+    # haven't technically been approved by council. For this script we will assume they are what we proposed.
+    segment_data["asmp_street_level"] = segment_data["asmp_street_level"].mask(
+        segment_data["asmp_street_level"] > 100,
+        segment_data["asmp_street_level"] - 100,
+    )
 
     segments = segments.merge(
         segment_data, left_on="PROPERTYRSN", right_on="segment_id", how="inner"
@@ -110,22 +118,26 @@ def retrieve_road_segment_data(segments, soda):
     return segments
 
 
-def road_class_scoring(row):
+def asmp_level_scoring(row):
     """
-    Our score criteria: Critical = 10, Arterial = 7, Collector = 5, Residential = 3
+    Based on what the ASMP street level is, return the following scoring.
 
-    1, 2, 4 =  10 (Interstate, US and State Highways, Major Arterials)
-    5 = 7 (Minor arterials)
-    8 = 5 (city collector)
-    else = 3 (local city/county streets, whatever else)
+    ASMP 4–5 = 10 points
+    ASMP 3 = 7 points
+    ASMP 2 = 3 points
+    ASMP 0–1 = 1 point
 
     """
-    if row["road_class"] in (1, 2, 4):
-        return 10
-    elif row["road_class"] == 5:
+    if pd.isna(row["asmp_street_level"]):
+        return 3
+    if row["asmp_street_level"] <= 1:
+        return 1
+    elif row["asmp_street_level"] <= 2:
+        return 3
+    elif row["asmp_street_level"] <= 3:
         return 7
-    elif row["road_class"] == 8:
-        return 5
+    elif row["asmp_street_level"] <= 5:
+        return 10
     return 3
 
 
@@ -162,6 +174,10 @@ def active_deficiencies_scoring(row):
 
 def recent_inspection_scoring(row):
     """
+    If there are open deficiencies, ignore the Recent Inspection metric or set it to 0.
+    If there are not open deficiencies and there has been an inspection in the last 7 days,
+    update the Recent Inspection metric to -10.
+
     Parameters
     ----------
     row - works row-wise on the permits data
@@ -171,11 +187,14 @@ def recent_inspection_scoring(row):
     lose 5 points if there was a traffic inspection attempt in the last 7 calendar days
 
     """
+    if row["active_deficiencies_scoring"] == 0:
+        return 0
+
     if row["MOST_RECENT_INSPECTION"]:
         inspection_dt = pd.to_datetime(row["MOST_RECENT_INSPECTION"])
         delta = datetime.datetime.today() - inspection_dt
         if delta.days <= 7:
-            return -5
+            return -10
     return 0
 
 
@@ -226,7 +245,7 @@ def main():
 
     # road segment class scoring
     logger.info("Scoring permits based on road segments data")
-    segments["segment_road_class_scoring"] = segments.apply(road_class_scoring, axis=1)
+    segments["segment_road_class_scoring"] = segments.apply(asmp_level_scoring, axis=1)
 
     # get maximum scoring for each permit's segments
     road_class = segments.groupby("FOLDERRSN")["segment_road_class_scoring"].max()
@@ -255,6 +274,14 @@ def main():
 
     # Recent inspection scoring
     permits["recent_inspection_scoring"] = permits.apply(recent_inspection_scoring, axis=1)
+
+    # Near critical facilities scoring
+    segments["critical_facility_scoring"] = segments["near_critical_facility"].eq(True).astype(int) * 5
+    critical = segments.groupby("FOLDERRSN")["critical_facility_scoring"].max()
+    critical = critical.rename("critical_facility_scoring")
+    permits = permits.merge(
+        critical, left_on="FOLDERRSN", right_index=True, how="left"
+    )
 
     # Cleanup permit types
     permits["PERMIT_TYPE"] = permits.apply(cleanup_permit_types, axis=1)
