@@ -81,6 +81,8 @@ def build_street_level_lookup(asmp_layer):
     CTM_CORRESPONDING_ID can hold several semicolon-separated CTM segment IDs,
     so each ASMP feature can map to many segments. First match wins.
     Levels over 100 have 100 subtracted.
+    Proposed changes to street levels are designated by being in the 101-105 range
+    and have `100` subtracted from them.
     """
     features = asmp_layer.query(
         where="CTM_CORRESPONDING_ID IS NOT NULL",

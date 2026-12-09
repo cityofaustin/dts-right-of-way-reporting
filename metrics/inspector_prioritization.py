@@ -174,8 +174,8 @@ def active_deficiencies_scoring(row):
 
 def recent_inspection_scoring(row):
     """
-    If there are open deficiencies, ignore the Recent Inspection metric, or set it to 0
-    If there are not open deficiencies, and there has been an inspection in the last 7 days,
+    If there are open deficiencies, ignore the Recent Inspection metric or set it to 0.
+    If there are not open deficiencies and there has been an inspection in the last 7 days,
     update the Recent Inspection metric to -10.
 
     Parameters
